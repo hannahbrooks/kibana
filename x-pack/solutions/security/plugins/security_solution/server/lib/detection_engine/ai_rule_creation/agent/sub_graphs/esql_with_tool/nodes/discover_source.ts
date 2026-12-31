@@ -11,7 +11,7 @@ import type { ScopedModel } from '@kbn/agent-builder-server';
 import { groupSources, type SourceGroup } from './group_sources';
 
 const SHORTLIST_SIZE = 3;
-const MAX_FIELDS = 100;
+const MAX_FIELDS = 300;
 const MAX_SOURCES = 1000;
 
 interface DiscoverSourceParams {
@@ -28,8 +28,10 @@ const describeFields = async (esClient: ElasticsearchClient, group: SourceGroup)
     ignore_unavailable: true,
     allow_no_indices: true,
   });
-  const names = Object.keys(fields)
-    .filter((field) => !field.startsWith('_'))
+  // Object parents like `okta` only repeat their children, so leave them out.
+  const names = Object.entries(fields)
+    .filter(([field, types]) => !field.startsWith('_') && !('object' in types))
+    .map(([field]) => field)
     .sort();
   const more = names.length > MAX_FIELDS ? ` (and ${names.length - MAX_FIELDS} more)` : '';
   return `- ${group.label}\n  fields: ${names.slice(0, MAX_FIELDS).join(', ') || 'none'}${more}`;

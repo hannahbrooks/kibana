@@ -124,7 +124,17 @@ export const discoverSource = async ({
     return { warnings };
   }
 
-  const described = await Promise.all(shortlist.map((group) => describeFields(esClient, group)));
+  // A source whose fields can't be read (e.g. no privilege) is left out, not the whole draft.
+  const settled = await Promise.allSettled(
+    shortlist.map((group) => describeFields(esClient, group))
+  );
+  const described = settled.flatMap((result) =>
+    result.status === 'fulfilled' ? [result.value] : []
+  );
+  // If none can be read, fail so the draft is retried, rather than report no data.
+  if (described.length === 0) {
+    throw (settled[0] as PromiseRejectedResult).reason;
+  }
   const { source } = await model.chatModel
     .withStructuredOutput(
       z.object({

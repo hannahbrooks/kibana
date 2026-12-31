@@ -83,4 +83,22 @@ describe('discoverSource', () => {
     expect(picked?.label).toBe('logs-okta.system-*');
     expect(warnings[0]).toContain('only those with "okta" in their name were checked');
   });
+
+  it('leaves out a shortlisted source whose fields cannot be read', async () => {
+    const esClient = createEsClient();
+    (esClient.fieldCaps as jest.Mock)
+      .mockRejectedValueOnce(new Error('no privilege'))
+      .mockResolvedValueOnce({ fields: { 'okta.outcome.result': { keyword: {} } } });
+
+    const { picked } = await discoverSource({
+      nlQuery: 'repeated failed Okta sign-ins',
+      esClient,
+      model: shortlistThenPick(
+        ['logs-aws.cloudtrail-*', 'logs-okta.system-*'],
+        'logs-okta.system-*'
+      ),
+    });
+
+    expect(picked?.label).toBe('logs-okta.system-*');
+  });
 });

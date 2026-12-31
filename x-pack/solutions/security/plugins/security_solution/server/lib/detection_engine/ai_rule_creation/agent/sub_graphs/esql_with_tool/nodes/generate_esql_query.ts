@@ -111,6 +111,9 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
 
       // Generate ES|QL query using agent_builder tool
       let esqlResponse = await generate();
+      if (esqlResponse.query && !readsTarget(esqlResponse.query)) {
+        esqlResponse = await generate(`\n- The FROM command must read exactly: ${picked.target}`);
+      }
 
       if (esqlResponse.error) {
         events?.reportProgress(`Failed to generate ES|QL query: ${esqlResponse.error}`);
@@ -143,10 +146,6 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
       }
 
       if (!readsTarget(esqlResponse.query)) {
-        esqlResponse = await generate(`\n- The FROM command must read exactly: ${picked.target}`);
-      }
-
-      if (!esqlResponse.query || !readsTarget(esqlResponse.query)) {
         const message = `The generated ES|QL query does not read from ${picked.target}`;
         events?.reportProgress(message);
         return {

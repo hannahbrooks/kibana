@@ -137,4 +137,17 @@ describe('generateEsqlQueryNode', () => {
       },
     });
   });
+
+  it('reports the error when the retried query fails validation', async () => {
+    generateEsqlMock
+      .mockResolvedValueOnce({ query: 'FROM logs-windows-*' })
+      .mockResolvedValueOnce({ query: 'FROM logs-windows-*,*:logs-windows-* | x', error: 'bad' });
+
+    const node = await createNode();
+    const result = await node(createState());
+
+    expect(result).toEqual(
+      expect.objectContaining({ errors: ['Failed to generate ES|QL query: bad'] })
+    );
+  });
 });

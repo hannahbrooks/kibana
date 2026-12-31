@@ -98,7 +98,7 @@ export const discoverSource = async ({
   }
 
   const list = [...groups.values()]
-    .map(({ label, clusters }) => `- ${label} (on: ${clusters.join(', ')})`)
+    .map(({ label, clusters }) => `- ${label}\n  clusters: ${clusters.join(', ')}`)
     .join('\n');
   const { sources } = await model.chatModel
     .withStructuredOutput(
@@ -116,8 +116,8 @@ export const discoverSource = async ({
       ],
       ['human', `## Request\n\n"${nlQuery}"\n\n## Sources\n\n${list}`],
     ]);
-  const shortlist = sources
-    .map((label) => groups.get(label.trim()))
+  const shortlist = [...new Set(sources.map((label) => label.trim()))]
+    .map((label) => groups.get(label))
     .filter((group): group is SourceGroup => group !== undefined)
     .slice(0, SHORTLIST_SIZE);
   if (shortlist.length === 0) {

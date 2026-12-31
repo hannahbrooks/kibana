@@ -92,18 +92,29 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
         };
       }
 
+      const generate = (extraInstructions = '') =>
+        generateEsql({
+          nlQuery: state.userQuery,
+          index: picked.target,
+          additionalInstructions: additionalInstructions + extraInstructions,
+          execute: 'none',
+          maxRetries: 3,
+          model: scopedModel,
+          esClient,
+          logger,
+          events: toolEvents,
+        });
+
+      // The query must read every part of the target, e.g. it can drop the `remote_lab:` prefix.
+      const readsTarget = (query: string) => {
+        const sources = getIndexPatternFromESQLQuery(query)
+          .split(',')
+          .map((source) => source.trim());
+        return picked.target.split(',').every((part) => sources.includes(part));
+      };
+
       // Generate ES|QL query using agent_builder tool
-      const esqlResponse = await generateEsql({
-        nlQuery: state.userQuery,
-        index: picked.target,
-        additionalInstructions,
-        execute: 'none',
-        maxRetries: 3,
-        model: scopedModel,
-        esClient,
-        logger,
-        events: toolEvents,
-      });
+      let esqlResponse = await generate();
 
       if (esqlResponse.error) {
         events?.reportProgress(`Failed to generate ES|QL query: ${esqlResponse.error}`);
@@ -133,6 +144,16 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
             details: esqlResponse.query,
           },
         };
+      }
+
+      if (!readsTarget(esqlResponse.query)) {
+        esqlResponse = await generate(`\n- The FROM command must read exactly: ${picked.target}`);
+      }
+
+      if (!esqlResponse.query || !readsTarget(esqlResponse.query)) {
+        const message = `The generated ES|QL query does not read from ${picked.target}`;
+        events?.reportProgress(message);
+        return { ...state, errors: [message] };
       }
 
       events?.reportProgress(`ES|QL query generated successfully: "${esqlResponse.query}"`);

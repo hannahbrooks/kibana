@@ -81,7 +81,8 @@ describe('generateEsqlQueryNode', () => {
   });
 
   it('sets the generated query on the rule when it reads from an index', async () => {
-    const query = 'FROM logs-* METADATA _id, _index, _version | WHERE event.action == "login"';
+    const query =
+      'FROM logs-windows-*,*:logs-windows-* METADATA _id, _index, _version | WHERE event.action == "login"';
     generateEsqlMock.mockResolvedValue({ query });
 
     const node = await createNode();
@@ -119,5 +120,20 @@ describe('generateEsqlQueryNode', () => {
     expect(result).toEqual({
       rejectionReason: { code: 'NO_DATA', message: 'No index found' },
     });
+  });
+
+  it('retries once when the query does not read the whole target, then stops with an error', async () => {
+    generateEsqlMock.mockResolvedValue({ query: 'FROM logs-windows-*' });
+
+    const node = await createNode();
+    const result = await node(createState());
+
+    expect(generateEsqlMock).toHaveBeenCalledTimes(2);
+    expect(result).toEqual(
+      expect.objectContaining({
+        rule: {},
+        errors: ['The generated ES|QL query does not read from logs-windows-*,*:logs-windows-*'],
+      })
+    );
   });
 });

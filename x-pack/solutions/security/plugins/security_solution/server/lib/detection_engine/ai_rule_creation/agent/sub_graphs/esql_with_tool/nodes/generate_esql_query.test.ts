@@ -9,24 +9,25 @@ import type { KibanaRequest, ElasticsearchClient } from '@kbn/core/server';
 import { loggingSystemMock } from '@kbn/core/server/mocks';
 import type { InferenceServerStart } from '@kbn/inference-plugin/server';
 import type { InferenceChatModel } from '@kbn/inference-langchain';
-import {
-  generateEsql,
-  GenerateEsqlNoDataError,
-  indexExplorer,
-} from '@kbn/agent-builder-genai-utils';
-import { EsResourceType } from '@kbn/agent-builder-common';
+import { generateEsql, GenerateEsqlNoDataError } from '@kbn/agent-builder-genai-utils';
 import type { RuleCreationState } from '../../../state';
+import { discoverSource } from './discover_source';
 import { generateEsqlQueryNode } from './generate_esql_query';
 
 jest.mock('@kbn/agent-builder-genai-utils', () => {
   const actual = jest.requireActual('@kbn/agent-builder-genai-utils');
-  return { ...actual, generateEsql: jest.fn(), indexExplorer: jest.fn() };
+  return { ...actual, generateEsql: jest.fn() };
 });
+jest.mock('./discover_source');
 
 const generateEsqlMock = generateEsql as jest.MockedFunction<typeof generateEsql>;
-const indexExplorerMock = indexExplorer as jest.MockedFunction<typeof indexExplorer>;
+const discoverSourceMock = discoverSource as jest.MockedFunction<typeof discoverSource>;
 
-const resource = (name: string) => ({ type: EsResourceType.dataStream, name, reason: 'matches' });
+const windowsLogs = {
+  label: 'logs-windows-*',
+  target: 'logs-windows-*,*:logs-windows-*',
+  clusters: ['local'],
+};
 
 const createState = (): RuleCreationState => ({
   userQuery: 'detect Langflow refresh requests with cross-origin credentials',
@@ -52,30 +53,34 @@ const createNode = () =>
 describe('generateEsqlQueryNode', () => {
   beforeEach(() => {
     generateEsqlMock.mockReset();
-    indexExplorerMock.mockReset();
-    indexExplorerMock.mockResolvedValue({ resources: [resource('logs-windows-default')] });
+    discoverSourceMock.mockReset();
+    discoverSourceMock.mockResolvedValue(windowsLogs);
   });
 
-  it.each([
-    ['a local pick', 'logs-windows-default'],
-    ['a remote pick', 'remote_lab:logs-windows-default'],
-  ])('searches %s on every cluster', async (_, picked) => {
-    indexExplorerMock.mockResolvedValue({ resources: [resource(picked)] });
-    generateEsqlMock.mockResolvedValue({ query: 'FROM logs-windows-default' });
+  it('accepts a query that reads a narrower name on every cluster of the target', async () => {
+    const query = 'FROM logs-windows-default,remote_lab:logs-windows-default';
+    generateEsqlMock.mockResolvedValue({ query });
+
+    const node = await createNode();
+    const result = await node(createState());
+
+    expect(generateEsqlMock).toHaveBeenCalledTimes(1);
+    expect(result).toEqual(expect.objectContaining({ rule: expect.objectContaining({ query }) }));
+  });
+
+  it('writes the query against the target of the picked source', async () => {
+    generateEsqlMock.mockResolvedValue({ query: 'FROM logs-windows-*' });
 
     const node = await createNode();
     await node(createState());
 
-    expect(indexExplorerMock).toHaveBeenCalledWith(
-      expect.objectContaining({ indexPattern: '*,*:*', limit: 1 })
-    );
     expect(generateEsqlMock).toHaveBeenCalledWith(
-      expect.objectContaining({ index: 'logs-windows-default,*:logs-windows-default' })
+      expect.objectContaining({ index: 'logs-windows-*,*:logs-windows-*' })
     );
   });
 
   it('rejects with NO_DATA when no index matches', async () => {
-    indexExplorerMock.mockResolvedValue({ resources: [] });
+    discoverSourceMock.mockResolvedValue(undefined);
 
     const node = await createNode();
     const result = await node(createState());
@@ -87,7 +92,8 @@ describe('generateEsqlQueryNode', () => {
   });
 
   it('sets the generated query on the rule when it reads from an index', async () => {
-    const query = 'FROM logs-* METADATA _id, _index, _version | WHERE event.action == "login"';
+    const query =
+      'FROM logs-windows-*,*:logs-windows-* METADATA _id, _index, _version | WHERE event.action == "login"';
     generateEsqlMock.mockResolvedValue({ query });
 
     const node = await createNode();
@@ -125,5 +131,34 @@ describe('generateEsqlQueryNode', () => {
     expect(result).toEqual({
       rejectionReason: { code: 'NO_DATA', message: 'No index found' },
     });
+  });
+
+  it('retries once when the query does not read the whole target, then rejects with WRONG_SOURCE', async () => {
+    generateEsqlMock.mockResolvedValue({ query: 'FROM logs-windows-*' });
+
+    const node = await createNode();
+    const result = await node(createState());
+
+    expect(generateEsqlMock).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({
+      rejectionReason: {
+        code: 'WRONG_SOURCE',
+        message: 'The generated ES|QL query does not read from logs-windows-*,*:logs-windows-*',
+        details: 'logs-windows-*,*:logs-windows-*',
+      },
+    });
+  });
+
+  it('reports the error when the retried query fails validation', async () => {
+    generateEsqlMock
+      .mockResolvedValueOnce({ query: 'FROM logs-windows-*' })
+      .mockResolvedValueOnce({ query: 'FROM logs-windows-*,*:logs-windows-* | x', error: 'bad' });
+
+    const node = await createNode();
+    const result = await node(createState());
+
+    expect(result).toEqual(
+      expect.objectContaining({ errors: ['Failed to generate ES|QL query: bad'] })
+    );
   });
 });

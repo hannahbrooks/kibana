@@ -197,7 +197,7 @@ steps:
           # this workflow does not act on still validates and is retried.
           rejection_code:
             type: string
-            enum: ['', NO_DATA, INCOHERENT, NOT_SECURITY_RELEVANT, INVALID_OUTPUT]
+            enum: ['', NO_DATA, INCOHERENT, NOT_SECURITY_RELEVANT, INVALID_OUTPUT, WRONG_SOURCE]
             description: >-
               The tool's rejectionCode when it rejected the request. Empty otherwise.
         required:

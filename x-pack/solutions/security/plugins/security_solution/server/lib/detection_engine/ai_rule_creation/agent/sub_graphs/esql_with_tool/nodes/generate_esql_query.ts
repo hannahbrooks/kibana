@@ -9,12 +9,10 @@ import type { Logger, KibanaRequest, ElasticsearchClient } from '@kbn/core/serve
 import type { InferenceServerStart } from '@kbn/inference-plugin/server';
 import type { InferenceChatModel } from '@kbn/inference-langchain';
 import type { ScopedModel, ToolEventEmitter } from '@kbn/agent-builder-server';
-import {
-  generateEsql,
-  GenerateEsqlNoDataError,
-  indexExplorer,
-} from '@kbn/agent-builder-genai-utils';
+import { generateEsql, GenerateEsqlNoDataError } from '@kbn/agent-builder-genai-utils';
 import { getIndexPatternFromESQLQuery } from '@kbn/esql-utils';
+import { escapeRegExp } from 'lodash';
+import { discoverSource } from './discover_source';
 import type { RejectionCode, RuleCreationState } from '../../../state';
 
 interface GenerateEsqlQueryParams {
@@ -79,15 +77,10 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
       };
 
       // Pass the target to generateEsql, so it skips its own search, which only finds local indices.
-      const {
-        resources: [picked],
-      } = await indexExplorer({
+      const picked = await discoverSource({
         nlQuery: state.userQuery,
-        indexPattern: '*,*:*',
-        limit: 1,
         esClient,
         model: scopedModel,
-        logger,
       });
 
       if (!picked) {
@@ -100,22 +93,36 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
         };
       }
 
-      // The same data often lives on several clusters, so search the picked name on all of them.
-      const name = picked.name.slice(picked.name.indexOf(':') + 1);
-      const target = `${name},*:${name}`;
+      const generate = (extraInstructions = '') =>
+        generateEsql({
+          nlQuery: state.userQuery,
+          index: picked.target,
+          additionalInstructions: additionalInstructions + extraInstructions,
+          execute: 'none',
+          maxRetries: 3,
+          model: scopedModel,
+          esClient,
+          logger,
+          events: toolEvents,
+        });
+
+      // The query must still read every part of the target, possibly by a narrower name like
+      // `logs-okta.system-default`. This catches a query that dropped the `remote_lab:` prefix.
+      const readsTarget = (query: string) => {
+        const sources = getIndexPatternFromESQLQuery(query)
+          .split(',')
+          .map((source) => source.trim());
+        return picked.target.split(',').every((part) => {
+          const pattern = new RegExp(`^${escapeRegExp(part).replace(/\\\*/g, '.*')}$`);
+          return sources.some((source) => pattern.test(source));
+        });
+      };
 
       // Generate ES|QL query using agent_builder tool
-      const esqlResponse = await generateEsql({
-        nlQuery: state.userQuery,
-        index: target,
-        additionalInstructions,
-        execute: 'none',
-        maxRetries: 3,
-        model: scopedModel,
-        esClient,
-        logger,
-        events: toolEvents,
-      });
+      let esqlResponse = await generate();
+      if (esqlResponse.query && !readsTarget(esqlResponse.query)) {
+        esqlResponse = await generate(`\n- The FROM command must read exactly: ${picked.target}`);
+      }
 
       if (esqlResponse.error) {
         events?.reportProgress(`Failed to generate ES|QL query: ${esqlResponse.error}`);
@@ -143,6 +150,18 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
             code: 'NO_DATA' as RejectionCode,
             message: 'The generated ES|QL query does not read from any index',
             details: esqlResponse.query,
+          },
+        };
+      }
+
+      if (!readsTarget(esqlResponse.query)) {
+        const message = `The generated ES|QL query does not read from ${picked.target}`;
+        events?.reportProgress(message);
+        return {
+          rejectionReason: {
+            code: 'WRONG_SOURCE' as RejectionCode,
+            message,
+            details: picked.target,
           },
         };
       }

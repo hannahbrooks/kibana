@@ -9,12 +9,9 @@ import type { Logger, KibanaRequest, ElasticsearchClient } from '@kbn/core/serve
 import type { InferenceServerStart } from '@kbn/inference-plugin/server';
 import type { InferenceChatModel } from '@kbn/inference-langchain';
 import type { ScopedModel, ToolEventEmitter } from '@kbn/agent-builder-server';
-import {
-  generateEsql,
-  GenerateEsqlNoDataError,
-  indexExplorer,
-} from '@kbn/agent-builder-genai-utils';
+import { generateEsql, GenerateEsqlNoDataError } from '@kbn/agent-builder-genai-utils';
 import { getIndexPatternFromESQLQuery } from '@kbn/esql-utils';
+import { discoverSource } from './discover_source';
 import type { RejectionCode, RuleCreationState } from '../../../state';
 
 interface GenerateEsqlQueryParams {
@@ -79,15 +76,10 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
       };
 
       // Pass the target to generateEsql, so it skips its own search, which only finds local indices.
-      const {
-        resources: [picked],
-      } = await indexExplorer({
+      const picked = await discoverSource({
         nlQuery: state.userQuery,
-        indexPattern: '*,*:*',
-        limit: 1,
         esClient,
         model: scopedModel,
-        logger,
       });
 
       if (!picked) {
@@ -100,14 +92,10 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
         };
       }
 
-      // The same data often lives on several clusters, so search the picked name on all of them.
-      const name = picked.name.slice(picked.name.indexOf(':') + 1);
-      const target = `${name},*:${name}`;
-
       // Generate ES|QL query using agent_builder tool
       const esqlResponse = await generateEsql({
         nlQuery: state.userQuery,
-        index: target,
+        index: picked.target,
         additionalInstructions,
         execute: 'none',
         maxRetries: 3,

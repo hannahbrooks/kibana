@@ -235,6 +235,7 @@ describe('Detection Rule Creation worker', () => {
         'INCOHERENT',
         'NOT_SECURITY_RELEVANT',
         'INVALID_OUTPUT',
+        'WRONG_SOURCE',
       ]);
       expect(draft?.with?.message).toContain('copy its rejectionCode exactly');
     });

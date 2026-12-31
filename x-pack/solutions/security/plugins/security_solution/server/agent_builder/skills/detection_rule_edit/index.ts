@@ -216,6 +216,7 @@ The \`security.create_detection_rule\` tool can return a rejection when it delib
 - Follow up based on \`rejectionCode\`:
   - \`NO_DATA\` — The data required for this detection does not exist in this environment. Tell the user what data stream they would need (e.g. "This detection requires \`logs-o365.audit-*\` data. Ingest O365 audit logs first, then try again."). Do NOT retry with a different index and do NOT attempt to build the rule manually.
   - \`INVALID_OUTPUT\` — The agent produced a rule but it failed schema validation. Ask the user to rephrase or add more detail, then retry the tool **once** with the revised description.
+  - \`WRONG_SOURCE\` — The agent found matching data but its query did not read from it. Retry the tool **once** with the same description.
   - \`INCOHERENT\` — The request did not describe a detectable behavior. Ask the user to rephrase and describe the specific activity to detect (e.g. "detect failed logins from a single IP").
   - \`NOT_SECURITY_RELEVANT\` — The request is not a security detection scenario. Ask the user to describe suspicious behavior, attack patterns, or anomalies instead.
 

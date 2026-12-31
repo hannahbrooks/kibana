@@ -150,6 +150,10 @@ export const rejectionNode = async (state: RuleCreationState) => {
           details ? `: ${details}` : message ? `: ${message}` : ''
         }. Please retry or rephrase.`,
       };
+    case 'WRONG_SOURCE':
+      return {
+        rejectionMessage: `I found matching data in \`${details}\`, but couldn't write a query that reads from it. Please retry.`,
+      };
     case 'INCOHERENT':
       return {
         rejectionMessage: `I couldn't identify a detectable behavior in your request. Can you rephrase what activity to detect — for example, "detect failed login attempts from a single IP"?`,

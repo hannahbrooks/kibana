@@ -122,18 +122,19 @@ describe('generateEsqlQueryNode', () => {
     });
   });
 
-  it('retries once when the query does not read the whole target, then stops with an error', async () => {
+  it('retries once when the query does not read the whole target, then rejects with WRONG_SOURCE', async () => {
     generateEsqlMock.mockResolvedValue({ query: 'FROM logs-windows-*' });
 
     const node = await createNode();
     const result = await node(createState());
 
     expect(generateEsqlMock).toHaveBeenCalledTimes(2);
-    expect(result).toEqual(
-      expect.objectContaining({
-        rule: {},
-        errors: ['The generated ES|QL query does not read from logs-windows-*,*:logs-windows-*'],
-      })
-    );
+    expect(result).toEqual({
+      rejectionReason: {
+        code: 'WRONG_SOURCE',
+        message: 'The generated ES|QL query does not read from logs-windows-*,*:logs-windows-*',
+        details: 'logs-windows-*,*:logs-windows-*',
+      },
+    });
   });
 });

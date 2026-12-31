@@ -11,7 +11,12 @@ import type { RuleSchedule } from '../../../../../common/api/detection_engine/mo
 
 // INCOHERENT and NOT_SECURITY_RELEVANT are reserved for a future pre-flight classifier node.
 // They are defined here so the type is stable, but no node emits them yet.
-export type RejectionCode = 'NO_DATA' | 'INCOHERENT' | 'NOT_SECURITY_RELEVANT' | 'INVALID_OUTPUT';
+export type RejectionCode =
+  | 'NO_DATA'
+  | 'INCOHERENT'
+  | 'NOT_SECURITY_RELEVANT'
+  | 'INVALID_OUTPUT'
+  | 'WRONG_SOURCE';
 
 export interface RejectionReason {
   code: RejectionCode;

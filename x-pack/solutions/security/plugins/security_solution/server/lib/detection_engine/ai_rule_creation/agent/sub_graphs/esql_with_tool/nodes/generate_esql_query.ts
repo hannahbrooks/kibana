@@ -149,7 +149,13 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
       if (!esqlResponse.query || !readsTarget(esqlResponse.query)) {
         const message = `The generated ES|QL query does not read from ${picked.target}`;
         events?.reportProgress(message);
-        return { ...state, errors: [message] };
+        return {
+          rejectionReason: {
+            code: 'WRONG_SOURCE' as RejectionCode,
+            message,
+            details: picked.target,
+          },
+        };
       }
 
       events?.reportProgress(`ES|QL query generated successfully: "${esqlResponse.query}"`);

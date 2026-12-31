@@ -12,6 +12,7 @@ import { groupSources, type SourceGroup } from './group_sources';
 
 const SHORTLIST_SIZE = 3;
 const MAX_FIELDS = 100;
+const MAX_SOURCES = 1000;
 
 interface DiscoverSourceParams {
   nlQuery: string;
@@ -34,6 +35,46 @@ const describeFields = async (esClient: ElasticsearchClient, group: SourceGroup)
   return `- ${group.label}\n  fields: ${names.slice(0, MAX_FIELDS).join(', ') || 'none'}${more}`;
 };
 
+// Over the limit, keep the sources whose names contain words from the request. This is a guess,
+// so it always comes with a warning.
+const narrowSources = async (
+  nlQuery: string,
+  groups: SourceGroup[],
+  model: ScopedModel
+): Promise<{ candidates: SourceGroup[]; warnings: string[] }> => {
+  if (groups.length <= MAX_SOURCES) {
+    return { candidates: groups, warnings: [] };
+  }
+  const { words } = await model.chatModel
+    .withStructuredOutput(
+      z.object({ words: z.array(z.string()).describe('1 to 3 short lowercase words') }),
+      { name: 'source_name_words' }
+    )
+    .invoke([
+      [
+        'system',
+        'Give 1 to 3 short lowercase words likely to appear in the name of the index or data stream that holds the data for this detection rule request, such as a vendor, product or log type.',
+      ],
+      ['human', nlQuery],
+    ]);
+  const cleanWords = words.map((word) => word.toLowerCase().trim()).filter(Boolean);
+  const matches = groups.filter(({ label }) => cleanWords.some((word) => label.includes(word)));
+  const missed = 'so the right data may have been missed.';
+  return matches.length > 0
+    ? {
+        candidates: matches.slice(0, MAX_SOURCES),
+        warnings: [
+          `There are more than ${MAX_SOURCES} sources, so only those with "${cleanWords.join('", "')}" in their name were checked, ${missed}`,
+        ],
+      }
+    : {
+        candidates: groups.slice(0, MAX_SOURCES),
+        warnings: [
+          `There are more than ${MAX_SOURCES} sources, so only the first ${MAX_SOURCES} were checked, ${missed}`,
+        ],
+      };
+};
+
 /**
  * Finds the one source on any cluster that holds the data for the request, or none.
  * The model shortlists sources by name, then picks one after seeing which fields hold data.
@@ -42,15 +83,16 @@ export const discoverSource = async ({
   nlQuery,
   esClient,
   model,
-}: DiscoverSourceParams): Promise<SourceGroup | undefined> => {
+}: DiscoverSourceParams): Promise<{ picked?: SourceGroup; warnings: string[] }> => {
   const resolved = await esClient.indices.resolveIndex({
     name: '*,*:*',
     expand_wildcards: 'open',
     ignore_unavailable: true,
   });
-  const groups = new Map(groupSources(resolved).map((group) => [group.label, group]));
+  const { candidates, warnings } = await narrowSources(nlQuery, groupSources(resolved), model);
+  const groups = new Map(candidates.map((group) => [group.label, group]));
   if (groups.size === 0) {
-    return undefined;
+    return { warnings };
   }
 
   const list = [...groups.values()]
@@ -77,7 +119,7 @@ export const discoverSource = async ({
     .filter((group): group is SourceGroup => group !== undefined)
     .slice(0, SHORTLIST_SIZE);
   if (shortlist.length === 0) {
-    return undefined;
+    return { warnings };
   }
 
   const described = await Promise.all(shortlist.map((group) => describeFields(esClient, group)));
@@ -100,5 +142,5 @@ export const discoverSource = async ({
       ['human', `## Request\n\n"${nlQuery}"\n\n## Sources\n\n${described.join('\n')}`],
     ]);
 
-  return shortlist.find(({ label }) => label === source.trim());
+  return { picked: shortlist.find(({ label }) => label === source.trim()), warnings };
 };

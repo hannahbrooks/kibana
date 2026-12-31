@@ -11,6 +11,7 @@ import type { InferenceChatModel } from '@kbn/inference-langchain';
 import type { ScopedModel, ToolEventEmitter } from '@kbn/agent-builder-server';
 import { generateEsql, GenerateEsqlNoDataError } from '@kbn/agent-builder-genai-utils';
 import { getIndexPatternFromESQLQuery } from '@kbn/esql-utils';
+import { escapeRegExp } from 'lodash';
 import { discoverSource } from './discover_source';
 import type { RejectionCode, RuleCreationState } from '../../../state';
 
@@ -101,12 +102,16 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
           events: toolEvents,
         });
 
-      // The query must read every part of the target, e.g. it can drop the `remote_lab:` prefix.
+      // The query must still read every part of the target, possibly by a narrower name like
+      // `logs-okta.system-default`. This catches a query that dropped the `remote_lab:` prefix.
       const readsTarget = (query: string) => {
         const sources = getIndexPatternFromESQLQuery(query)
           .split(',')
           .map((source) => source.trim());
-        return picked.target.split(',').every((part) => sources.includes(part));
+        return picked.target.split(',').every((part) => {
+          const pattern = new RegExp(`^${escapeRegExp(part).replace(/\\\*/g, '.*')}$`);
+          return sources.some((source) => pattern.test(source));
+        });
       };
 
       // Generate ES|QL query using agent_builder tool

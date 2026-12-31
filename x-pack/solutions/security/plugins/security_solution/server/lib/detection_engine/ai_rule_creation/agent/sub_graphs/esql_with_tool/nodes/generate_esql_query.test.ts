@@ -57,6 +57,17 @@ describe('generateEsqlQueryNode', () => {
     discoverSourceMock.mockResolvedValue({ picked: windowsLogs, warnings: [] });
   });
 
+  it('accepts a query that reads a narrower name on every cluster of the target', async () => {
+    const query = 'FROM logs-windows-default,remote_lab:logs-windows-default';
+    generateEsqlMock.mockResolvedValue({ query });
+
+    const node = await createNode();
+    const result = await node(createState());
+
+    expect(generateEsqlMock).toHaveBeenCalledTimes(1);
+    expect(result).toEqual(expect.objectContaining({ rule: expect.objectContaining({ query }) }));
+  });
+
   it('writes the query against the target of the picked source', async () => {
     generateEsqlMock.mockResolvedValue({ query: 'FROM logs-windows-*' });
 

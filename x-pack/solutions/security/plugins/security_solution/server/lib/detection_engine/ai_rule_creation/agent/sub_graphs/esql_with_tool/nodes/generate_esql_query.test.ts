@@ -54,7 +54,7 @@ describe('generateEsqlQueryNode', () => {
   beforeEach(() => {
     generateEsqlMock.mockReset();
     discoverSourceMock.mockReset();
-    discoverSourceMock.mockResolvedValue({ picked: windowsLogs, warnings: [] });
+    discoverSourceMock.mockResolvedValue(windowsLogs);
   });
 
   it('accepts a query that reads a narrower name on every cluster of the target', async () => {
@@ -80,13 +80,13 @@ describe('generateEsqlQueryNode', () => {
   });
 
   it('rejects with NO_DATA when no index matches', async () => {
-    discoverSourceMock.mockResolvedValue({ warnings: [] });
+    discoverSourceMock.mockResolvedValue(undefined);
 
     const node = await createNode();
     const result = await node(createState());
 
     expect(result).toEqual({
-      rejectionReason: { code: 'NO_DATA', message: 'No index matches the request.' },
+      rejectionReason: { code: 'NO_DATA', message: 'No index matches the request' },
     });
     expect(generateEsqlMock).not.toHaveBeenCalled();
   });

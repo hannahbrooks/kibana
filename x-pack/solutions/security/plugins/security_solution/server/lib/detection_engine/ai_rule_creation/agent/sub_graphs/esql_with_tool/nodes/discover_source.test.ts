@@ -41,7 +41,7 @@ describe('discoverSource', () => {
   it('picks a shortlisted source after checking its fields', async () => {
     const esClient = createEsClient();
 
-    const { picked } = await discoverSource({
+    const picked = await discoverSource({
       nlQuery: 'repeated failed Okta sign-ins',
       esClient,
       model: shortlistThenPick(
@@ -57,7 +57,7 @@ describe('discoverSource', () => {
   });
 
   it('returns nothing when no shortlisted source holds the data', async () => {
-    const { picked } = await discoverSource({
+    const picked = await discoverSource({
       nlQuery: 'kubectl exec into a pod',
       esClient: createEsClient(),
       model: shortlistThenPick(['logs-aws.cloudtrail-*'], ''),
@@ -66,7 +66,7 @@ describe('discoverSource', () => {
     expect(picked).toBeUndefined();
   });
 
-  it('over the source limit, only checks sources named with words from the request and warns', async () => {
+  it('over the source limit, only lists sources named with words from the request', async () => {
     const filler = Array.from({ length: 1000 }, (_, i) => `app-${i}`);
     const model = createModel(
       { words: ['okta'] },
@@ -74,14 +74,17 @@ describe('discoverSource', () => {
       { source: 'logs-okta.system-*' }
     );
 
-    const { picked, warnings } = await discoverSource({
+    const picked = await discoverSource({
       nlQuery: 'repeated failed Okta sign-ins',
       esClient: createEsClient(filler),
       model,
     });
 
+    const invoke = model.chatModel.withStructuredOutput({}).invoke as jest.Mock;
+    const shortlistPrompt = JSON.stringify(invoke.mock.calls[1]);
+    expect(shortlistPrompt).toContain('logs-okta.system-*');
+    expect(shortlistPrompt).not.toContain('app-0');
     expect(picked?.label).toBe('logs-okta.system-*');
-    expect(warnings[0]).toContain('only those with "okta" in their name were checked');
   });
 
   it('leaves out a shortlisted source whose fields cannot be read', async () => {
@@ -90,7 +93,7 @@ describe('discoverSource', () => {
       .mockRejectedValueOnce(new Error('no privilege'))
       .mockResolvedValueOnce({ fields: { 'okta.outcome.result': { keyword: {} } } });
 
-    const { picked } = await discoverSource({
+    const picked = await discoverSource({
       nlQuery: 'repeated failed Okta sign-ins',
       esClient,
       model: shortlistThenPick(

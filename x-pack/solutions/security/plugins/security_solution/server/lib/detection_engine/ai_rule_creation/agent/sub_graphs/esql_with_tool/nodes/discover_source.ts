@@ -37,15 +37,15 @@ const describeFields = async (esClient: ElasticsearchClient, group: SourceGroup)
   return `- ${group.label}\n  fields: ${names.slice(0, MAX_FIELDS).join(', ') || 'none'}${more}`;
 };
 
-// Over the limit, keep the sources whose names contain words from the request. This is a guess,
-// so it always comes with a warning.
+// Over the limit, keep the sources whose names contain words from the request. If none do, keep
+// the first ones.
 const narrowSources = async (
   nlQuery: string,
   groups: SourceGroup[],
   model: ScopedModel
-): Promise<{ candidates: SourceGroup[]; warnings: string[] }> => {
+): Promise<SourceGroup[]> => {
   if (groups.length <= MAX_SOURCES) {
-    return { candidates: groups, warnings: [] };
+    return groups;
   }
   const { words } = await model.chatModel
     .withStructuredOutput(
@@ -61,20 +61,7 @@ const narrowSources = async (
     ]);
   const cleanWords = words.map((word) => word.toLowerCase().trim()).filter(Boolean);
   const matches = groups.filter(({ label }) => cleanWords.some((word) => label.includes(word)));
-  const missed = 'so the right data may have been missed.';
-  return matches.length > 0
-    ? {
-        candidates: matches.slice(0, MAX_SOURCES),
-        warnings: [
-          `There are more than ${MAX_SOURCES} sources, so only those with "${cleanWords.join('", "')}" in their name were checked, ${missed}`,
-        ],
-      }
-    : {
-        candidates: groups.slice(0, MAX_SOURCES),
-        warnings: [
-          `There are more than ${MAX_SOURCES} sources, so only the first ${MAX_SOURCES} were checked, ${missed}`,
-        ],
-      };
+  return (matches.length > 0 ? matches : groups).slice(0, MAX_SOURCES);
 };
 
 /**
@@ -85,16 +72,16 @@ export const discoverSource = async ({
   nlQuery,
   esClient,
   model,
-}: DiscoverSourceParams): Promise<{ picked?: SourceGroup; warnings: string[] }> => {
+}: DiscoverSourceParams): Promise<SourceGroup | undefined> => {
   const resolved = await esClient.indices.resolveIndex({
     name: '*,*:*',
     expand_wildcards: 'open',
     ignore_unavailable: true,
   });
-  const { candidates, warnings } = await narrowSources(nlQuery, groupSources(resolved), model);
+  const candidates = await narrowSources(nlQuery, groupSources(resolved), model);
   const groups = new Map(candidates.map((group) => [group.label, group]));
   if (groups.size === 0) {
-    return { warnings };
+    return undefined;
   }
 
   const list = [...groups.values()]
@@ -121,7 +108,7 @@ export const discoverSource = async ({
     .filter((group): group is SourceGroup => group !== undefined)
     .slice(0, SHORTLIST_SIZE);
   if (shortlist.length === 0) {
-    return { warnings };
+    return undefined;
   }
 
   // A source whose fields can't be read (e.g. no privilege) is left out, not the whole draft.
@@ -154,5 +141,5 @@ export const discoverSource = async ({
       ['human', `## Request\n\n"${nlQuery}"\n\n## Sources\n\n${described.join('\n')}`],
     ]);
 
-  return { picked: shortlist.find(({ label }) => label === source.trim()), warnings };
+  return shortlist.find(({ label }) => label === source.trim());
 };

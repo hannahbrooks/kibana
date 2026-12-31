@@ -77,16 +77,20 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
       };
 
       // Pass the target to generateEsql, so it skips its own search, which only finds local indices.
-      const { picked, warnings } = await discoverSource({
+      const picked = await discoverSource({
         nlQuery: state.userQuery,
         esClient,
         model: scopedModel,
       });
 
       if (!picked) {
-        const message = ['No index matches the request.', ...warnings].join(' ');
-        events?.reportProgress(message);
-        return { rejectionReason: { code: 'NO_DATA' as RejectionCode, message } };
+        events?.reportProgress('No index matches the request');
+        return {
+          rejectionReason: {
+            code: 'NO_DATA' as RejectionCode,
+            message: 'No index matches the request',
+          },
+        };
       }
 
       const generate = (extraInstructions = '') =>
@@ -171,7 +175,6 @@ Optimize for Elastic Security: Suggest additional filters, aggregations, or enha
           language: 'esql',
           type: 'esql',
         },
-        warnings,
       };
     } catch (err) {
       if (err instanceof GenerateEsqlNoDataError) {
